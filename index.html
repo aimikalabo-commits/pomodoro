@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pomodoro RPG</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      keyframes: {
+        float: { '0%,100%': { transform: 'translateY(0px)' }, '50%': { transform: 'translateY(-8px)' } },
+        pulse2: { '0%,100%': { opacity: 1 }, '50%': { opacity: 0.5 } },
+        shimmer: { '0%': { backgroundPosition: '-200% 0' }, '100%': { backgroundPosition: '200% 0' } },
+        bloom: { '0%': { transform: 'scale(0) rotate(-10deg)', opacity: 0 }, '60%': { transform: 'scale(1.2) rotate(5deg)', opacity: 1 }, '100%': { transform: 'scale(1) rotate(0deg)', opacity: 1 } },
+        sway: { '0%,100%': { transform: 'rotate(-3deg)' }, '50%': { transform: 'rotate(3deg)' } },
+        xpgain: { '0%': { opacity: 1, transform: 'translateY(0)' }, '100%': { opacity: 0, transform: 'translateY(-40px)' } },
+        ringpulse: { '0%': { transform: 'scale(1)', opacity: 0.8 }, '100%': { transform: 'scale(1.5)', opacity: 0 } },
+      },
+      animation: {
+        float: 'float 3s ease-in-out infinite',
+        shimmer: 'shimmer 2s linear infinite',
+        bloom: 'bloom 0.6s cubic-bezier(0.34,1.56,0.64,1) forwards',
+        sway: 'sway 2s ease-in-out infinite',
+        xpgain: 'xpgain 1.5s ease-out forwards',
+        ringpulse: 'ringpulse 1s ease-out forwards',
+      }
+    }
+  }
+}
+</script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;500;600;700;800&display=swap');
+  body { margin: 0; background: #0a0a1a; font-family: 'Inter', sans-serif; overflow: hidden; }
+  ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-track { background: #1a1a2e; } ::-webkit-scrollbar-thumb { background: #6366f1; border-radius: 4px; }
+  .pixel { font-family: 'Press Start 2P', monospace; }
+  .glass { background: rgba(255,255,255,0.04); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.08); }
+  .glass-bright { background: rgba(255,255,255,0.08); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.14); }
+  .glow-purple { box-shadow: 0 0 20px rgba(139,92,246,0.4); }
+  .glow-green { box-shadow: 0 0 20px rgba(34,197,94,0.4); }
+  .glow-red { box-shadow: 0 0 30px rgba(239,68,68,0.5); }
+  .glow-gold { box-shadow: 0 0 20px rgba(251,191,36,0.5); }
+  .progress-bar { transition: width 1s linear; }
+  .star-bg { background: radial-gradient(ellipse at 20% 50%, #1a0533 0%, #0a0a1a 60%); }
+  .xp-popup { position: absolute; pointer-events: none; z-index: 100; }
+  .timer-ring { transform-origin: center; transform: rotate(-90deg); }
+  .character-sprite { filter: drop-shadow(0 0 12px rgba(139,92,246,0.8)); }
+  .lvlup-flash { animation: lvlup 0.5s ease-out; }
+  @keyframes lvlup { 0% { filter: brightness(1); } 50% { filter: brightness(3) saturate(2); } 100% { filter: brightness(1); } }
+  .fire { animation: fireFlicker 0.3s ease-in-out infinite alternate; }
+  @keyframes fireFlicker { 0% { transform: scaleY(1) scaleX(1); } 100% { transform: scaleY(1.1) scaleX(0.95); } }
+  .btn-hover { transition: all 0.2s; }
+  .btn-hover:hover { transform: translateY(-2px); }
+  .btn-hover:active { transform: translateY(0); }
+  .garden-tile { transition: all 0.3s ease; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ─── Constants ─────────────────────────────────────────────────
+const WORK_MINUTES = 25;
+const BREAK_MINUTES = 5;
+const XP_PER_SESSION = 120;
+const XP_PER_LEVEL = 300;
+const CLASSES = ['Apprentice','Scholar','Mage','Archmage','Sage'];
+const CLASS_COLORS = ['#94a3b8','#60a5fa','#a78bfa','#f472b6','#fbbf24'];
+
+const PLANT_TYPES = ['🌱','🌿','🌾','🌸','🌺','🌻','🍀','🌴','🌳','✨'];
+
+function getClass(level) {
+  if (level < 3) return CLASSES[0];
+  if (level < 6) return CLASSES[1];
+  if (level < 10) return CLASSES[2];
+  if (level < 15) return CLASSES[3];
+  return CLASSES[4];
+}
+function getClassColor(level) {
+  if (level < 3) return CLASS_COLORS[0];
+  if (level < 6) return CLASS_COLORS[1];
+  if (level < 10) return CLASS_COLORS[2];
+  if (level < 15) return CLASS_COLORS[3];
+  return CLASS_COLORS[4];
+}
+
+// ─── SVG Character ──────────────────────────────────────────────
+function Character({ level, isWorking, isBreak }) {
+  const color = getClassColor(level);
+  const hat = level >= 6;
+  const staff = level >= 3;
+  const aura = level >= 10;
+  return (
+    <svg width="120" height="160" viewBox="0 0 120 160" className="character-sprite">
+      {aura && (
+        <>
+          <ellipse cx="60" cy="130" rx="45" ry="10" fill={color} opacity="0.2"/>
+          <circle cx="60" cy="80" r="55" fill="none" stroke={color} strokeWidth="1" opacity="0.3" className="animate-ping" style={{animationDuration:'2s'}}/>
+        </>
+      )}
+      {/* Shadow */}
+      <ellipse cx="60" cy="148" rx="28" ry="7" fill="#000" opacity="0.3"/>
+      {/* Robe body */}
+      <path d="M35 90 Q30 130 28 145 Q60 150 92 145 Q90 130 85 90 Z" fill={isWorking ? '#4c1d95' : '#1e3a5f'} opacity="0.95"/>
+      <path d="M35 90 Q30 130 28 145 Q44 147 44 145 L48 90 Z" fill={isWorking ? '#5b21b6' : '#1d4ed8'} opacity="0.5"/>
+      {/* Arms */}
+      <path d="M40 95 Q25 110 22 125" stroke={isWorking ? '#7c3aed' : '#2563eb'} strokeWidth="10" strokeLinecap="round" fill="none"/>
+      <path d="M80 95 Q95 110 98 125" stroke={isWorking ? '#7c3aed' : '#2563eb'} strokeWidth="10" strokeLinecap="round" fill="none"/>
+      {/* Hands */}
+      <circle cx="22" cy="126" r="7" fill="#fde68a"/>
+      <circle cx="98" cy="126" r="7" fill="#fde68a"/>
+      {/* Neck */}
+      <rect x="53" y="72" width="14" height="14" rx="4" fill="#fde68a"/>
+      {/* Head */}
+      <rect x="40" y="40" width="40" height="36" rx="14" fill="#fde68a"/>
+      {/* Eyes */}
+      <circle cx="52" cy="54" r="4" fill="#1e1b4b"/>
+      <circle cx="68" cy="54" r="4" fill="#1e1b4b"/>
+      <circle cx="53" cy="53" r="1.5" fill="white"/>
+      <circle cx="69" cy="53" r="1.5" fill="white"/>
+      {isWorking && <circle cx="52" cy="54" r="4" fill="#1e1b4b"/>}
+      {/* Mouth */}
+      {isWorking
+        ? <path d="M52 64 Q60 68 68 64" stroke="#92400e" strokeWidth="2" fill="none" strokeLinecap="round"/>
+        : <path d="M52 65 Q60 62 68 65" stroke="#92400e" strokeWidth="2" fill="none" strokeLinecap="round"/>
+      }
+      {/* Eyebrows */}
+      {isWorking && <>
+        <path d="M48 47 Q52 44 56 47" stroke="#92400e" strokeWidth="2" fill="none" strokeLinecap="round"/>
+        <path d="M64 47 Q68 44 72 47" stroke="#92400e" strokeWidth="2" fill="none" strokeLinecap="round"/>
+      </>}
+      {/* Hat */}
+      {hat && <>
+        <polygon points="60,8 40,42 80,42" fill={isWorking ? '#3b0764' : '#1e3a5f'} stroke={color} strokeWidth="1"/>
+        <rect x="32" y="40" width="56" height="7" rx="3" fill={isWorking ? '#4c1d95' : '#1d4ed8'}/>
+        <circle cx="60" cy="10" r="3" fill={color}/>
+      </>}
+      {/* Staff */}
+      {staff && <>
+        <line x1="98" y1="126" x2="108" y2="60" stroke="#92400e" strokeWidth="4" strokeLinecap="round"/>
+        <circle cx="108" cy="55" r="9" fill={color} opacity="0.9"/>
+        <circle cx="108" cy="55" r="5" fill="white" opacity="0.6"/>
+        {isWorking && <circle cx="108" cy="55" r="12" fill={color} opacity="0.2" className="animate-ping"/>}
+      </>}
+      {/* Belt */}
+      <rect x="35" y="95" width="50" height="6" rx="3" fill={color} opacity="0.6"/>
+      <rect x="57" y="94" width="6" height="8" rx="2" fill={color}/>
+    </svg>
+  );
+}
+
+// ─── Garden Plant ────────────────────────────────────────────────
+function Plant({ emoji, size, delay, x, y }) {
+  return (
+    <div
+      className="absolute select-none"
+      style={{
+        left: x + '%', bottom: y + '%',
+        fontSize: size + 'px',
+        animation: `bloom 0.6s ${delay}s cubic-bezier(0.34,1.56,0.64,1) both`,
+        filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.5))',
+        cursor: 'default',
+      }}
+    >
+      {emoji}
+    </div>
+  );
+}
+
+// ─── XP Popup ───────────────────────────────────────────────────
+function XPPopup({ id, value }) {
+  return (
+    <div
+      key={id}
+      className="xp-popup text-yellow-300 font-bold text-xl"
+      style={{ top: '30%', left: '50%', transform: 'translateX(-50%)', animation: 'xpgain 1.5s ease-out forwards' }}
+    >
+      +{value} XP
+    </div>
+  );
+}
+
+// ─── Circular Timer ──────────────────────────────────────────────
+function CircularTimer({ timeLeft, totalTime, isWork, isRunning }) {
+  const r = 88;
+  const circ = 2 * Math.PI * r;
+  const progress = timeLeft / totalTime;
+  const dashOffset = circ * (1 - progress);
+  const mins = Math.floor(timeLeft / 60).toString().padStart(2, '0');
+  const secs = (timeLeft % 60).toString().padStart(2, '0');
+  const color = isWork ? '#a78bfa' : '#34d399';
+  const glow = isWork ? '0 0 30px rgba(167,139,250,0.6)' : '0 0 30px rgba(52,211,153,0.6)';
+  return (
+    <div className="relative flex items-center justify-center" style={{ width: 220, height: 220 }}>
+      <svg width="220" height="220" className="absolute">
+        <circle cx="110" cy="110" r={r} fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="10"/>
+        <circle
+          cx="110" cy="110" r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={dashOffset}
+          className="timer-ring progress-bar"
+          style={{ filter: `drop-shadow(0 0 8px ${color})`, transition: 'stroke-dashoffset 1s linear' }}
+        />
+        {isRunning && <circle cx="110" cy="110" r={r} fill="none" stroke={color} strokeWidth="14" strokeDasharray="4 999" strokeDashoffset={dashOffset - 2} className="timer-ring" opacity="0.3"/>}
+      </svg>
+      <div className="text-center z-10">
+        <div className="pixel text-white" style={{ fontSize: 36, letterSpacing: 2, textShadow: glow }}>{mins}:{secs}</div>
+        <div className="mt-2 text-xs font-semibold tracking-widest uppercase" style={{ color }}>{isWork ? '⚔ Focus' : '✦ Rest'}</div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Stat Bar ────────────────────────────────────────────────────
+function StatBar({ label, value, max, color, icon }) {
+  const pct = Math.min(100, (value / max) * 100);
+  return (
+    <div className="mb-2">
+      <div className="flex justify-between text-xs mb-1" style={{ color: 'rgba(255,255,255,0.6)' }}>
+        <span>{icon} {label}</span>
+        <span style={{ color }}>{value}/{max}</span>
+      </div>
+      <div className="h-2 rounded-full overflow-hidden" style={{ background: 'rgba(255,255,255,0.08)' }}>
+        <div className="h-full rounded-full transition-all duration-700" style={{ width: pct + '%', background: `linear-gradient(90deg, ${color}88, ${color})`, boxShadow: `0 0 6px ${color}` }}/>
+      </div>
+    </div>
+  );
+}
+
+// ─── Main App ────────────────────────────────────────────────────
+function App() {
+  const [mode, setMode] = useState('work'); // 'work' | 'break'
+  const [timeLeft, setTimeLeft] = useState(WORK_MINUTES * 60);
+  const [isRunning, setIsRunning] = useState(false);
+  const [sessions, setSessions] = useState(0);
+  const [streak, setStreak] = useState(0);
+  const [totalXP, setTotalXP] = useState(0);
+  const [hp, setHp] = useState(100);
+  const [plants, setPlants] = useState([]);
+  const [xpPopups, setXpPopups] = useState([]);
+  const [popupCounter, setPopupCounter] = useState(0);
+  const [levelUpFlash, setLevelUpFlash] = useState(false);
+  const [tab, setTab] = useState('garden'); // 'garden' | 'stats'
+  const [workMins, setWorkMins] = useState(WORK_MINUTES);
+  const [breakMins, setBreakMins] = useState(BREAK_MINUTES);
+  const intervalRef = useRef(null);
+  const audioRef = useRef(null);
+
+  const level = Math.floor(totalXP / XP_PER_LEVEL) + 1;
+  const xpInLevel = totalXP % XP_PER_LEVEL;
+  const cls = getClass(level);
+  const clsColor = getClassColor(level);
+  const totalTime = mode === 'work' ? workMins * 60 : breakMins * 60;
+  const maxHp = 80 + level * 20;
+
+  const addXP = useCallback((amount) => {
+    setTotalXP(prev => {
+      const oldLevel = Math.floor(prev / XP_PER_LEVEL) + 1;
+      const next = prev + amount;
+      const newLevel = Math.floor(next / XP_PER_LEVEL) + 1;
+      if (newLevel > oldLevel) { setLevelUpFlash(true); setTimeout(() => setLevelUpFlash(false), 1000); }
+      return next;
+    });
+    setPopupCounter(c => {
+      const id = c + 1;
+      setXpPopups(p => [...p, { id, value: amount }]);
+      setTimeout(() => setXpPopups(p => p.filter(x => x.id !== id)), 1600);
+      return id;
+    });
+  }, []);
+
+  const addPlant = useCallback(() => {
+    const plantIdx = Math.min(plants.length, PLANT_TYPES.length - 1);
+    const emoji = PLANT_TYPES[Math.floor(Math.random() * Math.min(plantIdx + 2, PLANT_TYPES.length))];
+    const x = 5 + Math.random() * 85;
+    const y = 2 + Math.random() * 30;
+    const size = 20 + Math.random() * 22;
+    setPlants(p => [...p, { emoji, x, y, size, id: Date.now() + Math.random(), delay: 0 }]);
+  }, [plants.length]);
+
+  const completeSession = useCallback(() => {
+    if (mode === 'work') {
+      addXP(XP_PER_SESSION);
+      setSessions(s => s + 1);
+      setStreak(s => s + 1);
+      setHp(h => Math.min(maxHp, h + 20));
+      addPlant();
+      setMode('break');
+      setTimeLeft(breakMins * 60);
+    } else {
+      addXP(30);
+      setHp(h => Math.min(maxHp, h + 10));
+      setMode('work');
+      setTimeLeft(workMins * 60);
+    }
+    setIsRunning(false);
+  }, [mode, addXP, addPlant, maxHp, workMins, breakMins]);
+
+  useEffect(() => {
+    if (isRunning) {
+      intervalRef.current = setInterval(() => {
+        setTimeLeft(t => {
+          if (t <= 1) { clearInterval(intervalRef.current); completeSession(); return 0; }
+          return t - 1;
+        });
+      }, 1000);
+    } else {
+      clearInterval(intervalRef.current);
+    }
+    return () => clearInterval(intervalRef.current);
+  }, [isRunning, completeSession]);
+
+  const reset = () => {
+    setIsRunning(false);
+    setTimeLeft(mode === 'work' ? workMins * 60 : breakMins * 60);
+  };
+
+  const switchMode = (m) => {
+    setIsRunning(false);
+    setMode(m);
+    setTimeLeft(m === 'work' ? workMins * 60 : breakMins * 60);
+  };
+
+  // Simulate HP drain when not working
+  useEffect(() => {
+    if (!isRunning && mode === 'work' && hp > 20) {
+      const drain = setInterval(() => setHp(h => Math.max(20, h - 0.2)), 3000);
+      return () => clearInterval(drain);
+    }
+  }, [isRunning, mode, hp]);
+
+  const bgGrad = mode === 'work'
+    ? 'radial-gradient(ellipse at 30% 40%, #1a0533 0%, #0a0a1a 65%)'
+    : 'radial-gradient(ellipse at 70% 30%, #001a2c 0%, #0a0a1a 65%)';
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden" style={{ background: bgGrad }}>
+      {/* Stars */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        {Array.from({ length: 60 }).map((_, i) => (
+          <div key={i} className="absolute rounded-full bg-white"
+            style={{
+              width: Math.random() * 2 + 1, height: Math.random() * 2 + 1,
+              left: Math.random() * 100 + '%', top: Math.random() * 70 + '%',
+              opacity: Math.random() * 0.6 + 0.1,
+              animation: `pulse2 ${2 + Math.random() * 3}s ease-in-out infinite`,
+              animationDelay: Math.random() * 3 + 's'
+            }}
+          />
+        ))}
+      </div>
+
+      {/* ── Sidebar ── */}
+      <aside className="glass relative z-10 flex flex-col" style={{ width: 280, minWidth: 280, borderRight: '1px solid rgba(255,255,255,0.07)' }}>
+        {/* Title */}
+        <div className="px-5 pt-5 pb-4" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+          <div className="pixel text-xs mb-1" style={{ color: clsColor }}>✦ POMODORO RPG ✦</div>
+          <div className="text-white text-lg font-bold mt-1">The Focus Realm</div>
+        </div>
+
+        {/* Character Card */}
+        <div className="px-5 py-4" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+          <div className="glass-bright rounded-xl p-3">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="relative">
+                <div className="w-10 h-10 rounded-full flex items-center justify-center text-lg font-bold" style={{ background: `linear-gradient(135deg, ${clsColor}44, ${clsColor}22)`, border: `2px solid ${clsColor}`, color: clsColor }}>
+                  {level}
+                </div>
+                {levelUpFlash && <div className="absolute inset-0 rounded-full" style={{ background: clsColor, opacity: 0.6, animation: 'ringpulse 1s ease-out forwards' }}/>}
+              </div>
+              <div>
+                <div className="text-white font-bold text-sm">Lv.{level} {cls}</div>
+                <div className="text-xs" style={{ color: 'rgba(255,255,255,0.45)' }}>🔥 {streak} streak</div>
+              </div>
+            </div>
+            <StatBar label="HP" value={Math.round(hp)} max={maxHp} color="#f87171" icon="❤"/>
+            <StatBar label="XP" value={xpInLevel} max={XP_PER_LEVEL} color={clsColor} icon="⚡"/>
+          </div>
+        </div>
+
+        {/* Mode Selector */}
+        <div className="px-5 py-4" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+          <div className="text-xs font-semibold mb-2" style={{ color: 'rgba(255,255,255,0.4)', letterSpacing: '0.1em' }}>SESSION TYPE</div>
+          <div className="flex gap-2">
+            <button onClick={() => switchMode('work')} className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all btn-hover ${mode === 'work' ? 'glow-purple' : ''}`}
+              style={{ background: mode === 'work' ? 'linear-gradient(135deg,#7c3aed,#4c1d95)' : 'rgba(255,255,255,0.05)', color: mode === 'work' ? 'white' : 'rgba(255,255,255,0.4)', border: '1px solid ' + (mode === 'work' ? '#7c3aed' : 'rgba(255,255,255,0.1)') }}>
+              ⚔ Focus
+            </button>
+            <button onClick={() => switchMode('break')} className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all btn-hover ${mode === 'break' ? 'glow-green' : ''}`}
+              style={{ background: mode === 'break' ? 'linear-gradient(135deg,#059669,#065f46)' : 'rgba(255,255,255,0.05)', color: mode === 'break' ? 'white' : 'rgba(255,255,255,0.4)', border: '1px solid ' + (mode === 'break' ? '#059669' : 'rgba(255,255,255,0.1)') }}>
+              ✦ Rest
+            </button>
+          </div>
+        </div>
+
+        {/* Timer Settings */}
+        <div className="px-5 py-4" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+          <div className="text-xs font-semibold mb-3" style={{ color: 'rgba(255,255,255,0.4)', letterSpacing: '0.1em' }}>TIMER SETTINGS</div>
+          <div className="flex gap-3">
+            <div className="flex-1">
+              <div className="text-xs mb-1" style={{ color: 'rgba(255,255,255,0.4)' }}>Work (min)</div>
+              <input type="number" min="1" max="60" value={workMins}
+                onChange={e => { const v = +e.target.value; setWorkMins(v); if (mode==='work' && !isRunning) setTimeLeft(v*60); }}
+                className="w-full rounded-lg px-2 py-1.5 text-white text-sm text-center font-bold"
+                style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.1)', outline: 'none' }}/>
+            </div>
+            <div className="flex-1">
+              <div className="text-xs mb-1" style={{ color: 'rgba(255,255,255,0.4)' }}>Break (min)</div>
+              <input type="number" min="1" max="30" value={breakMins}
+                onChange={e => { const v = +e.target.value; setBreakMins(v); if (mode==='break' && !isRunning) setTimeLeft(v*60); }}
+                className="w-full rounded-lg px-2 py-1.5 text-white text-sm text-center font-bold"
+                style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.1)', outline: 'none' }}/>
+            </div>
+          </div>
+        </div>
+
+        {/* Stats */}
+        <div className="px-5 py-4 flex-1">
+          <div className="text-xs font-semibold mb-3" style={{ color: 'rgba(255,255,255,0.4)', letterSpacing: '0.1em' }}>SESSION LOG</div>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { label: 'Sessions', value: sessions, icon: '🍅', color: '#f87171' },
+              { label: 'Total XP', value: totalXP, icon: '⚡', color: clsColor },
+              { label: 'Streak', value: streak, icon: '🔥', color: '#fb923c' },
+              { label: 'Plants', value: plants.length, icon: '🌱', color: '#4ade80' },
+            ].map(s => (
+              <div key={s.label} className="glass-bright rounded-xl p-3 text-center">
+                <div className="text-lg mb-1">{s.icon}</div>
+                <div className="text-white font-bold text-lg" style={{ color: s.color }}>{s.value}</div>
+                <div className="text-xs" style={{ color: 'rgba(255,255,255,0.4)' }}>{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Clear Garden */}
+        <div className="px-5 pb-4">
+          <button onClick={() => { setPlants([]); setStreak(0); setSessions(0); }} className="w-full py-2 rounded-lg text-xs font-semibold btn-hover" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', color: '#f87171' }}>
+            🗑 Reset Garden
+          </button>
+        </div>
+      </aside>
+
+      {/* ── Main Stage ── */}
+      <main className="flex-1 flex flex-col relative overflow-hidden">
+        {/* Ground / Garden */}
+        <div className="absolute bottom-0 left-0 right-0" style={{ height: '38%' }}>
+          {/* Sky gradient */}
+          <div className="absolute inset-0" style={{ background: mode === 'work' ? 'linear-gradient(to top, #1a0a3c 0%, transparent 100%)' : 'linear-gradient(to top, #0a1a2c 0%, transparent 100%)' }}/>
+          {/* Ground */}
+          <div className="absolute bottom-0 left-0 right-0" style={{ height: '45%', background: 'linear-gradient(to top, #14532d, #166534 60%, transparent)', borderRadius: '60% 60% 0 0 / 20% 20% 0 0' }}/>
+          <div className="absolute bottom-0 left-0 right-0" style={{ height: '40%', background: 'linear-gradient(to top, #052e16, #14532d)', borderRadius: '60% 60% 0 0 / 20% 20% 0 0' }}/>
+          {/* Plants */}
+          <div className="absolute inset-0">
+            {plants.map(p => <Plant key={p.id} {...p} />)}
+          </div>
+        </div>
+
+        {/* Ambient particles */}
+        <div className="absolute inset-0 pointer-events-none">
+          {mode === 'work' && Array.from({length:8}).map((_,i) => (
+            <div key={i} className="absolute rounded-full" style={{
+              width: 4, height: 4,
+              left: 20 + i*10 + '%', bottom: '35%',
+              background: clsColor,
+              opacity: 0.4,
+              animation: `float ${3+i*0.4}s ease-in-out infinite`,
+              animationDelay: i * 0.5 + 's',
+              filter: `blur(1px) drop-shadow(0 0 4px ${clsColor})`
+            }}/>
+          ))}
+        </div>
+
+        {/* Center content */}
+        <div className="flex-1 flex flex-col items-center justify-center relative z-10 pb-8">
+          {/* Mode label */}
+          <div className="mb-4 px-4 py-1.5 rounded-full text-xs font-bold tracking-widest uppercase" style={{
+            background: mode === 'work' ? 'rgba(124,58,237,0.15)' : 'rgba(5,150,105,0.15)',
+            border: `1px solid ${mode === 'work' ? '#7c3aed44' : '#05966944'}`,
+            color: mode === 'work' ? '#a78bfa' : '#34d399'
+          }}>
+            {mode === 'work' ? '⚔ Battle Mode — Stay Focused' : '✦ Rest Phase — Recover HP'}
+          </div>
+
+          {/* Timer Ring */}
+          <div className="relative mb-6">
+            <CircularTimer timeLeft={timeLeft} totalTime={totalTime} isWork={mode === 'work'} isRunning={isRunning} />
+            {/* XP popups */}
+            <div className="absolute inset-0 pointer-events-none overflow-visible">
+              {xpPopups.map(p => <XPPopup key={p.id} {...p} />)}
+            </div>
+          </div>
+
+          {/* Controls */}
+          <div className="flex items-center gap-3 mb-8">
+            <button onClick={reset} className="w-11 h-11 rounded-full flex items-center justify-center btn-hover" style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.6)', fontSize: 18 }}>
+              ↺
+            </button>
+            <button
+              onClick={() => setIsRunning(r => !r)}
+              className="px-10 py-3 rounded-2xl font-bold text-white text-base btn-hover"
+              style={{
+                background: isRunning
+                  ? 'linear-gradient(135deg, #dc2626, #7f1d1d)'
+                  : mode === 'work'
+                  ? 'linear-gradient(135deg, #7c3aed, #4c1d95)'
+                  : 'linear-gradient(135deg, #059669, #065f46)',
+                boxShadow: isRunning ? '0 0 25px rgba(220,38,38,0.5)' : mode === 'work' ? '0 0 25px rgba(124,58,237,0.5)' : '0 0 25px rgba(5,150,105,0.5)',
+                border: '1px solid rgba(255,255,255,0.15)',
+                minWidth: 140
+              }}
+            >
+              {isRunning ? '⏸ Pause' : timeLeft === totalTime ? '▶ Begin' : '▶ Resume'}
+            </button>
+            <button
+              onClick={() => { completeSession(); }}
+              className="w-11 h-11 rounded-full flex items-center justify-center btn-hover"
+              style={{ background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.2)', color: '#fbbf24', fontSize: 16 }}
+              title="Complete session (test)"
+            >
+              ⚡
+            </button>
+          </div>
+
+          {/* Character */}
+          <div className={`relative ${levelUpFlash ? 'lvlup-flash' : ''}`} style={{ animation: 'float 3s ease-in-out infinite' }}>
+            <Character level={level} isWorking={isRunning && mode === 'work'} isBreak={mode === 'break'} />
+            {/* Level up burst */}
+            {levelUpFlash && (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="pixel text-yellow-300 text-xs" style={{ textShadow: '0 0 10px #fbbf24', animation: 'xpgain 1.5s ease-out forwards', whiteSpace: 'nowrap' }}>
+                  LEVEL UP!
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Char info below */}
+          <div className="mt-3 text-center">
+            <div className="text-sm font-bold" style={{ color: clsColor }}>{cls}</div>
+            <div className="text-xs mt-0.5" style={{ color: 'rgba(255,255,255,0.35)' }}>
+              {sessions === 0 ? 'Start your first focus session to grow!' : `${sessions} session${sessions>1?'s':''} complete · ${plants.length} plants grown`}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom progress bar */}
+        <div className="absolute bottom-0 left-0 right-0 h-1" style={{ background: 'rgba(255,255,255,0.05)' }}>
+          <div className="h-full transition-all duration-1000" style={{
+            width: ((totalTime - timeLeft) / totalTime * 100) + '%',
+            background: mode === 'work' ? 'linear-gradient(90deg, #7c3aed, #a78bfa)' : 'linear-gradient(90deg, #059669, #34d399)',
+            boxShadow: mode === 'work' ? '0 0 8px #a78bfa' : '0 0 8px #34d399'
+          }}/>
+        </div>
+
+        {/* Milestones */}
+        {sessions > 0 && sessions % 4 === 0 && (
+          <div className="absolute top-4 right-4 glass-bright rounded-xl px-4 py-2 text-xs font-bold" style={{ color: '#fbbf24', border: '1px solid rgba(251,191,36,0.3)' }}>
+            🏆 {sessions} sessions! Long break deserved!
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
